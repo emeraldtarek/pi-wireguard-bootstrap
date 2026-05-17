@@ -49,7 +49,8 @@ Phone / Laptop (anywhere) ──UDP──> VPS (public IP) ──UDP──> Pi a
 │   ├── 01-install.sh    ← installs WG, generates keys, writes hub config, prints Pi creds
 │   ├── wg-add           ← add a client (phone, laptop, ...) — generates QR + config
 │   ├── wg-rm            ← revoke a client
-│   └── wg-list          ← list clients with handshake / transfer stats
+│   ├── wg-list          ← list clients with handshake / transfer stats
+│   └── wg-show          ← re-print an existing client's config + QR code
 ├── pi/                  ← run these on the Pi
 │   ├── 01-update.sh     ← apt update + full-upgrade (slow on Pi Zero)
 │   ├── 02-static-ip.sh  ← static LAN IP via nmcli, reboots
@@ -104,6 +105,7 @@ sudo wg-add ipad
 
 ```bash
 sudo wg-list             # show all clients, handshake age, bytes transferred
+sudo wg-show phone       # re-print an existing client's config + QR (e.g. to re-add the device)
 sudo wg-rm laptop        # revoke a device (immediate; removes peer from live WG)
 ```
 

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# wg-show <name>   — re-print a client's config and QR code.
+set -euo pipefail
+[ "$EUID" -eq 0 ] || { echo "Run with sudo." >&2; exit 1; }
+NAME="${1:-}"
+[ -n "$NAME" ] || { echo "usage: $0 <name>" >&2; exit 1; }
+
+CONF=/etc/wireguard/${NAME}.conf
+[ -f "$CONF" ] || { echo "No config for $NAME at $CONF. Use \"wg-list\" to see known clients." >&2; exit 1; }
+
+echo "--- Config (~/Desktop import) ---"
+cat "$CONF"
+echo
+echo "--- QR code (scan with WireGuard mobile app) ---"
+qrencode -t ansiutf8 < "$CONF"

@@ -72,7 +72,7 @@ systemctl enable --now wg-quick@wg0
 
 # Install the wg-* helpers
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-for tool in wg-add wg-rm wg-list; do
+for tool in wg-add wg-rm wg-list wg-show; do
   if [ -f "$SCRIPT_DIR/$tool" ]; then
     install -m 755 "$SCRIPT_DIR/$tool" /usr/local/bin/$tool
     echo "==> Installed /usr/local/bin/$tool"
