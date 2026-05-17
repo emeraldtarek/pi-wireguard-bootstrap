@@ -25,13 +25,6 @@ trap 'rm -f "$SETUP_VARS"' EXIT
 # Parse DNS list into pivpnDNS1 / pivpnDNS2.
 read -r DNS1 DNS2 _rest <<<"$VPN_DNS"
 
-# Decide pivpnHOST type. PiVPN expects either an IPv4 or a DNS name.
-if [[ "$PUBLIC_ENDPOINT" =~ ^[0-9.]+$ ]]; then
-  HOST_TYPE_LINE="USE_PUBLIC_IP=1"
-else
-  HOST_TYPE_LINE="USE_PUBLIC_IP=0"
-fi
-
 cat >"$SETUP_VARS" <<EOF
 PLAT=Raspbian
 UNATTUPG=1
@@ -46,7 +39,6 @@ pivpnPORT=${WG_PORT}
 pivpnDNS1=${DNS1}
 pivpnDNS2=${DNS2:-}
 pivpnHOST=${PUBLIC_ENDPOINT}
-${HOST_TYPE_LINE}
 pivpnPERSISTENTKEEPALIVE=25
 ALLOWED_IPS="${ALLOWED_IPS}"
 INPUT_CHAIN_EDITED=0
@@ -54,6 +46,7 @@ FORWARD_CHAIN_EDITED=0
 INPUT_CHAIN_EDITED_IPv6=0
 FORWARD_CHAIN_EDITED_IPv6=0
 pivpnenableipv6=0
+pivpnforceipv6=0
 pivpnNET=10.6.0.0
 subnetClass=24
 pivpnMTU=1420
@@ -64,14 +57,14 @@ EOF
 info "Installing PiVPN unattended with these settings:"
 sed 's/^/    /' "$SETUP_VARS"
 
-# Stage the file where PiVPN expects it.
-sudo mkdir -p /etc/pivpn/wireguard
-sudo cp "$SETUP_VARS" /etc/pivpn/wireguard/setupVars.conf
-sudo chown root:root /etc/pivpn/wireguard/setupVars.conf
-sudo chmod 644 /etc/pivpn/wireguard/setupVars.conf
+# Download the installer to a real file (curl|bash makes argv parsing flaky
+# because $0 becomes "bash" and the script gets confused).
+INSTALLER=$(mktemp)
+trap 'rm -f "$SETUP_VARS" "$INSTALLER"' EXIT
+curl -sSL https://raw.githubusercontent.com/pivpn/pivpn/master/auto_install/install.sh -o "$INSTALLER"
 
-info "Downloading and running the PiVPN installer..."
-curl -sSL https://install.pivpn.io | sudo bash /dev/stdin --unattended /etc/pivpn/wireguard/setupVars.conf
+info "Running PiVPN installer (slow on Pi Zero W; expect 15-30 min)..."
+sudo bash "$INSTALLER" --unattended "$SETUP_VARS" --noipv6
 
 ok "PiVPN installed."
 warn "Reboot recommended before adding clients:  sudo reboot"
