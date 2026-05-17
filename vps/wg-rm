@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# wg-rm <name>   — revoke a client peer and remove its config.
+set -euo pipefail
+[ "$EUID" -eq 0 ] || { echo "Run with sudo." >&2; exit 1; }
+NAME="${1:-}"
+[ -n "$NAME" ] || { echo "usage: $0 <name>" >&2; exit 1; }
+
+WG_DIR=/etc/wireguard
+CONF=$WG_DIR/wg0.conf
+
+PUB_FILE="$WG_DIR/clients/${NAME}_pub.key"
+[ -f "$PUB_FILE" ] || { echo "Unknown client: $NAME" >&2; exit 1; }
+PUB=$(cat "$PUB_FILE")
+
+# Remove peer from live WG (immediate revoke)
+wg set wg0 peer "$PUB" remove
+
+# Remove peer block from wg0.conf (matches # name=$NAME marker)
+awk -v name="$NAME" "
+  BEGIN { skip=0 }
+  /^\[Peer\]/ { peer_start=NR; buf=\$0; next }
+  peer_start && /^# name=/ {
+    if (\$0 == \"# name=\" name) { skip=1; peer_start=0; buf=\"\"; next }
+    else { print buf; print \$0; peer_start=0; buf=\"\"; next }
+  }
+  peer_start { buf = buf \"\n\" \$0; next }
+  skip && /^\[/  { skip=0; print \"\"; print \$0; next }
+  skip && /^$/  { next }
+  skip { next }
+  { print }
+" "$CONF" > "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
+chmod 600 "$CONF"
+
+# Delete client files
+rm -f "$WG_DIR/${NAME}.conf" "$WG_DIR/clients/${NAME}_"*.key
+
+echo "Removed client: $NAME (pubkey: ${PUB:0:16}...)"

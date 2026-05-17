@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# wg-list   — show configured clients, their VPN IPs, and live handshake state.
+set -euo pipefail
+[ "$EUID" -eq 0 ] || { echo "Run with sudo." >&2; exit 1; }
+
+CONF=/etc/wireguard/wg0.conf
+NOW=$(date +%s)
+
+# Build pubkey -> "endpoint|latest_handshake|rx|tx" from live dump
+declare -A LIVE
+while IFS=$'\t' read -r pub _psk endpoint _allowed latest rx tx _ka; do
+  LIVE[$pub]="$endpoint|$latest|$rx|$tx"
+done < <(wg show wg0 dump | tail -n +2)
+
+# Walk conf, print named peers
+printf "%-15s %-12s %-25s %-22s %s\n" NAME VPN-IP ENDPOINT "LAST HANDSHAKE" "TRANSFER"
+printf -- "------------------------------------------------------------------------------------------------\n"
+
+awk "
+  /^\[Peer\]/ { in_peer=1; name=\"\"; ip=\"\"; pub=\"\"; next }
+  in_peer && /^# name=/ { name=substr(\$0, 8); next }
+  in_peer && /^PublicKey/ { pub=\$3; next }
+  in_peer && /^AllowedIPs/ { sub(\"/32\", \"\", \$3); ip=\$3; next }
+  in_peer && (/^\[/ || /^$/) {
+    if (name != \"\" && pub != \"\") print name \"|\" ip \"|\" pub
+    in_peer=(\$0 ~ /^\[Peer\]/) ? 1 : 0
+    name=\"\"; pub=\"\"; ip=\"\"
+  }
+  END { if (in_peer && name != \"\" && pub != \"\") print name \"|\" ip \"|\" pub }
+" "$CONF" | while IFS="|" read -r name ip pub; do
+  live="${LIVE[$pub]:-||0|0|0}"
+  IFS="|" read -r ep ts rx tx <<< "$live"
+  if [ -z "$ep" ] || [ "$ep" = "(none)" ]; then ep="-"; fi
+  if [ "${ts:-0}" = "0" ]; then
+    hs="never"
+  else
+    ago=$(( NOW - ts ))
+    if   [ $ago -lt 60 ];    then hs="${ago}s ago"
+    elif [ $ago -lt 3600 ];  then hs="$((ago/60))m ago"
+    elif [ $ago -lt 86400 ]; then hs="$((ago/3600))h ago"
+    else                          hs="$((ago/86400))d ago"
+    fi
+  fi
+  # Format transfer human-readable
+  fmt_bytes() { numfmt --to=iec --suffix=B "${1:-0}" 2>/dev/null || echo "${1:-0}B"; }
+  transfer="$(fmt_bytes "$rx") ↓ / $(fmt_bytes "$tx") ↑"
+  printf "%-15s %-12s %-25s %-22s %s\n" "$name" "$ip" "$ep" "$hs" "$transfer"
+done

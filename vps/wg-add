@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# wg-add <name> [vpn-ip]
+#   Adds a new client peer to wg0, generates config + QR, reloads WG.
+#   Auto-picks the next free 10.10.0.x IP if vpn-ip not given.
+
+set -euo pipefail
+[ "$EUID" -eq 0 ] || { echo "Run with sudo." >&2; exit 1; }
+
+NAME="${1:-}"
+[ -n "$NAME" ] || { echo "usage: $0 <name> [vpn-ip]" >&2; exit 1; }
+[[ "$NAME" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "name must be alphanumeric/-/_" >&2; exit 1; }
+
+WG_DIR=/etc/wireguard
+CONF=$WG_DIR/wg0.conf
+CLIENT_CONF=$WG_DIR/$NAME.conf
+[ -f "$CONF" ] || { echo "$CONF not found" >&2; exit 1; }
+
+# Refuse duplicate names
+if grep -q "^# name=$NAME$" "$CONF" 2>/dev/null; then
+  echo "Client $NAME already exists." >&2
+  exit 1
+fi
+
+# Pick IP: caller-supplied or next free in 10.10.0.4..254 (skip .1 vps, .2 pi, .3 phone)
+SUBNET_BASE="10.10.0"
+if [ -n "${2:-}" ]; then
+  IP="$2"
+else
+  used=$(grep -hE "^AllowedIPs = ${SUBNET_BASE}\." "$CONF" | awk -F"[. /]" "{print \$4}" | sort -nu)
+  for cand in $(seq 4 254); do
+    echo "$used" | grep -q "^$cand$" || { IP="${SUBNET_BASE}.$cand"; break; }
+  done
+  [ -n "${IP:-}" ] || { echo "no free IPs" >&2; exit 1; }
+fi
+
+# Generate keys
+umask 077
+PRIV=$(wg genkey)
+PUB=$(echo "$PRIV" | wg pubkey)
+PSK=$(wg genpsk)
+VPS_PUB=$(cat "$WG_DIR/vps_pub.key")
+
+# Persist keys (so wg-rm can find them)
+mkdir -p "$WG_DIR/clients"
+echo "$PRIV" > "$WG_DIR/clients/${NAME}_priv.key"
+echo "$PUB"  > "$WG_DIR/clients/${NAME}_pub.key"
+echo "$PSK"  > "$WG_DIR/clients/${NAME}_psk.key"
+chmod 600 "$WG_DIR/clients/${NAME}_"*.key
+
+# Append peer block to server config
+{
+  echo ""
+  echo "[Peer]"
+  echo "# name=$NAME"
+  echo "PublicKey = $PUB"
+  echo "PresharedKey = $PSK"
+  echo "AllowedIPs = $IP/32"
+} >> "$CONF"
+
+# Hot-reload WG (does not disturb existing peers)
+wg syncconf wg0 <(wg-quick strip wg0)
+
+# Write client config
+ENDPOINT_HOST=$(curl -4 -s ifconfig.me)
+ENDPOINT_PORT=$(grep -E "^ListenPort" "$CONF" | awk "{print \$3}")
+cat > "$CLIENT_CONF" <<EOF
+[Interface]
+PrivateKey = $PRIV
+Address = $IP/32
+DNS = 1.1.1.1, 8.8.8.8
+MTU = 1380
+
+[Peer]
+PublicKey = $VPS_PUB
+PresharedKey = $PSK
+Endpoint = ${ENDPOINT_HOST}:${ENDPOINT_PORT}
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25
+EOF
+chmod 600 "$CLIENT_CONF"
+
+echo "Created client: $NAME ($IP)"
+echo "Config saved to: $CLIENT_CONF"
+echo
+echo "--- QR (scan with WireGuard mobile app) ---"
+qrencode -t ansiutf8 < "$CLIENT_CONF"
+echo
+echo "--- Config (for desktop import) ---"
+cat "$CLIENT_CONF"

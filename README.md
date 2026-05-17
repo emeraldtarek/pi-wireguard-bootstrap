@@ -1,106 +1,150 @@
 # pi-wireguard-bootstrap
 
-Turn a freshly-flashed Raspberry Pi into a WireGuard VPN server in one go.
-Designed to be idempotent — clone, configure, run, done. Re-runs are safe.
+Set up your own WireGuard VPN with **a Raspberry Pi at home as the exit gateway** and
+**a cheap VPS as the public-facing hub**. Designed to work even when your home ISP
+uses CGNAT (Carrier-Grade NAT), which makes traditional "port-forward at home" setups
+impossible.
 
 Tested on:
-- Raspberry Pi Zero W (ARMv6) running Raspberry Pi OS Lite (Trixie, 32-bit)
-- Raspberry Pi 4 / 5 (ARMv8)
+- Raspberry Pi Zero W (ARMv6) / Pi 4 / Pi 5 running Raspberry Pi OS Lite (Bookworm or Trixie)
+- Any cheap Linux VPS (Ubuntu 22.04+, Debian 12+) — DigitalOcean, Hetzner, Vultr, Oracle Free, etc.
 
-Uses [PiVPN](https://www.pivpn.io/) under the hood.
+## What you get
 
----
+```
+Phone / Laptop (anywhere) ──UDP──> VPS (public IP) ──UDP──> Pi at home
+                                                                │
+                                                                ▼ MASQUERADE
+                                                         Home internet
+                                                       (exits with home IP)
+```
+
+- **VPS is the meeting point.** Both phone and Pi dial outbound to it; nothing
+  needs to be reachable at home from the public internet. This bypasses CGNAT.
+- **Phone traffic exits via your home IP.** Useful for geo-locked services that
+  whitelist your home address, or to look like you're at home when you're not.
+- **Home IP can change freely.** The Pi just re-dials the VPS from its new IP.
+- **Works from countries with VPN restrictions** — the
+  hub uses a non-default UDP port. If DPI gets aggressive one day, you can wrap
+  WireGuard in `wstunnel`/`udp2raw`/`v2ray` (not automated here yet).
 
 ## Prerequisites
 
-1. **Flash Raspberry Pi OS Lite** onto the SD card using Raspberry Pi Imager.
-   Use the "advanced options" (gear icon) to pre-configure:
-   - Hostname (e.g. `pivpn`)
-   - Username + password
-   - WiFi SSID + password
-   - SSH enabled, with your public key
-2. **Boot the Pi** and confirm you can SSH in over the LAN.
-3. **A public IPv4** at home — not CGNAT. Check with:
-   ```bash
-   ssh pi@<pi-ip> 'curl -s ifconfig.me'
-   ```
-   If it starts with `100.64.x`–`100.127.x`, you're on CGNAT and port forwarding
-   won't work. Call your ISP for a public IP, or use Tailscale instead.
+1. **A small VPS** with a public IPv4 (~$4–6/mo plans work fine). Anywhere outside
+   the country you'll be travelling to. Europe is a good default.
+2. **A Raspberry Pi at home** flashed with Raspberry Pi OS Lite (latest). Use
+   Raspberry Pi Imager's "advanced options" to pre-set hostname, user/password,
+   WiFi, and SSH public key.
+3. **SSH access** to both, by key.
+4. **CGNAT is fine.** Public IPv4 at home is fine. This works either way.
 
----
+## Repo layout
 
-## Usage
+```
+.
+├── README.md            ← you are here
+├── .env.example         ← copy to .env on the Pi, edit values
+├── lib/common.sh
+├── vps/                 ← run these ONCE on the VPS
+│   ├── 01-install.sh    ← installs WG, generates keys, writes hub config, prints Pi creds
+│   ├── wg-add           ← add a client (phone, laptop, ...) — generates QR + config
+│   ├── wg-rm            ← revoke a client
+│   └── wg-list          ← list clients with handshake / transfer stats
+├── pi/                  ← run these on the Pi
+│   ├── 01-update.sh     ← apt update + full-upgrade (slow on Pi Zero)
+│   ├── 02-static-ip.sh  ← static LAN IP via nmcli, reboots
+│   └── 03-pi-as-exit.sh ← installs WG, writes client config with NAT, starts the tunnel
+└── legacy-pivpn/        ← OLD: classic PiVPN install (only works if you DON'T have CGNAT)
+    ├── 03-pivpn-install.sh
+    └── 04-add-client.sh
+```
 
-### 1. Clone the repo onto the Pi
+## End-to-end setup
+
+### 1. On the VPS — set up the hub
+
+```bash
+ssh root@vps
+git clone https://github.com/<you>/pi-wireguard-bootstrap.git
+cd pi-wireguard-bootstrap/vps
+sudo ./01-install.sh
+```
+
+At the end it prints a block of 5 values (VPS IP, port, pubkey, Pi private key, Pi VPN IP).
+**Copy these — you'll paste them into the Pi's `.env`.**
+
+### 2. On the Pi — apt update, static IP, become exit gateway
 
 ```bash
 ssh pi@<pi-ip>
 git clone https://github.com/<you>/pi-wireguard-bootstrap.git
 cd pi-wireguard-bootstrap
-```
-
-### 2. Configure
-
-```bash
 cp .env.example .env
-nano .env
+nano .env                      # paste the 5 VPS-side values + edit LAN settings
+./pi/01-update.sh              # slow on Pi Zero W (~10–20 min)
+./pi/02-static-ip.sh           # reboots; reconnect at the new static IP
+cd pi-wireguard-bootstrap
+./pi/03-pi-as-exit.sh
 ```
 
-Edit values for your network — see comments in `.env.example`.
+When `pi/03` finishes, the Pi pings the VPS over the tunnel to confirm.
 
-### 3. Run the steps in order
+### 3. Back on the VPS — add devices
 
 ```bash
-./01-update.sh        # apt update + full-upgrade (slow on Pi Zero)
-./02-static-ip.sh     # sets static IP; REBOOTS at the end
-# SSH back in at the new static IP, cd back into the repo
-./03-pivpn-install.sh # unattended PiVPN install with WireGuard
-./04-add-client.sh phone   # creates first client, prints QR code
+sudo wg-add phone        # generates keys, allocates next free 10.10.0.x IP, prints QR + config
+sudo wg-add laptop
+sudo wg-add ipad
 ```
 
-Each script is idempotent — safe to re-run if something goes wrong partway.
+- **Mobile:** scan the QR code from the terminal output with the WireGuard app.
+- **Desktop:** copy `/etc/wireguard/<name>.conf` from the VPS, import into the WireGuard app.
 
----
-
-## What you have to do on your router (not automated)
-
-1. **Port forward**: `UDP <WG_PORT>` (default `51820`) → `<STATIC_IP>` (default `192.168.2.5`)
-2. **DHCP**: ensure the static IP you picked is **outside** the router's DHCP pool,
-   OR reserve it for the Pi's MAC. Otherwise DHCP could hand the same IP to
-   another device.
-
-Get the Pi's WiFi MAC:
-```bash
-ip link show wlan0 | awk '/ether/ {print $2}'
-```
-
----
-
-## Adding more clients later
+### 4. Manage clients
 
 ```bash
-./04-add-client.sh laptop
-./04-add-client.sh ipad
-pivpn list                  # see all clients
-pivpn remove laptop         # revoke
+sudo wg-list             # show all clients, handshake age, bytes transferred
+sudo wg-rm laptop        # revoke a device (immediate; removes peer from live WG)
 ```
 
----
+## Troubleshooting
 
-## If your public IP changes
+- **Pi can't reach the VPS**: check VPS firewall (`sudo ufw status` / `sudo iptables -L INPUT`)
+  and confirm UDP `WG_PORT` (default `41194`) is open inbound.
+- **Phone shows VPN ON but no internet**: most often the Pi tunnel is down. Check `ssh pi
+  sudo wg show` — look for a recent handshake with the VPS. PersistentKeepalive=25 should
+  keep it alive; if not, the Pi may have lost WiFi.
+- **Phone exits with VPS's IP instead of home IP**: VPS policy routing isn't matching.
+  Check `ssh vps "sudo ip rule"` — there should be `from 10.10.0.x lookup 100` for each
+  client. The `wg-add` script adds these automatically; if missing, restart `wg-quick@wg0`.
+- **Slow throughput**: Pi Zero W maxes out around 20–40 Mbps due to ARMv6 + WiFi. Use a
+  Pi 4 / 5 with ethernet if you need more.
 
-Residential IPs sometimes change. To re-point existing clients, either:
-- Edit `pivpnHOST` in `/etc/pivpn/wireguard/setupVars.conf`, regenerate
-  client `.conf` files with `pivpn -bk` and `pivpn add`, or
-- Use a DDNS provider (DuckDNS, No-IP) and put the hostname in `PUBLIC_ENDPOINT`
-  instead of a raw IP. See `lib/duckdns-setup.sh` (TODO).
+## When to use `legacy-pivpn/` instead
 
----
+If your home ISP gives you a **real public IPv4** (no CGNAT) and you don't want to pay
+for a VPS, the original PiVPN flow is simpler:
 
-## Uninstall
+1. Run `pi/01-update.sh` and `pi/02-static-ip.sh` as above.
+2. Run `legacy-pivpn/03-pivpn-install.sh`.
+3. Port-forward UDP `WG_PORT` on your router to the Pi.
+4. Run `legacy-pivpn/04-add-client.sh phone`.
 
-```bash
-pivpn -u
-```
+To check whether you're on CGNAT, look at your router's WAN IP page:
+- IPv4 starting with `100.64.x.x` – `100.127.x.x` → CGNAT
+- IPv4 starting with `10.x.x.x`, `172.16-31.x.x`, `192.168.x.x` → CGNAT (or double-NAT)
+- Public-looking IPv4 (e.g., `50.x.x.x`, `99.x.x.x`) → probably fine, but verify by
+  testing port forwarding from an external network. **Some ISPs (e.g., Virgin Plus
+  Canada, post-2025) assign a private WAN IP even though `ifconfig.me` returns a
+  public-looking IP. Check the modem's WAN page, not just `ifconfig.me`.**
 
-That removes WireGuard, PiVPN scripts, and all client configs.
+## Security notes
+
+- The `.env` file contains the Pi's WireGuard private key. Keep it readable only by
+  the user who runs the scripts. `.gitignore` is set to never commit it.
+- `wg-add` writes client configs to `/etc/wireguard/<name>.conf` on the VPS. These
+  contain client private keys. Anyone with root on the VPS sees them — which is
+  acceptable since they already control the WG hub.
+- Use SSH key auth, disable password SSH on both VPS and Pi.
+- Updates: the VPS install enables `unattended-upgrades` is NOT done by these
+  scripts. If you want it: `sudo apt install unattended-upgrades; sudo dpkg-reconfigure -plow unattended-upgrades`.

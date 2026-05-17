@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# 01-install.sh (VPS side) — install WireGuard hub, generate keys, install wg-* helpers.
+# Idempotent: safe to re-run; will not overwrite an existing wg0.conf.
+#
+# Run as root on the VPS.
+
+set -euo pipefail
+
+[ "$EUID" -eq 0 ] || { echo "Run with sudo." >&2; exit 1; }
+
+# ----- config (override via environment) -----
+WG_PORT="${WG_PORT:-41194}"           # UDP port for the hub. Non-default to dodge casual DPI.
+WG_SUBNET="${WG_SUBNET:-10.10.0.0/24}"
+VPS_VPN_IP="${VPS_VPN_IP:-10.10.0.1}"
+PI_VPN_IP="${PI_VPN_IP:-10.10.0.2}"
+
+WG_DIR=/etc/wireguard
+CONF=$WG_DIR/wg0.conf
+
+echo "==> Installing WireGuard + qrencode..."
+apt-get update -qq
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wireguard wireguard-tools qrencode
+
+mkdir -p "$WG_DIR/clients"
+chmod 700 "$WG_DIR"
+
+if [ -f "$CONF" ]; then
+  echo "==> $CONF already exists — skipping hub generation. Re-run wg-add for new clients."
+  exit 0
+fi
+
+echo "==> Generating VPS + Pi keypairs..."
+umask 077
+wg genkey | tee "$WG_DIR/vps_priv.key" | wg pubkey > "$WG_DIR/vps_pub.key"
+wg genkey | tee "$WG_DIR/clients/pi_priv.key" | wg pubkey > "$WG_DIR/clients/pi_pub.key"
+
+VPS_PRIV=$(cat "$WG_DIR/vps_priv.key")
+VPS_PUB=$(cat "$WG_DIR/vps_pub.key")
+PI_PRIV=$(cat "$WG_DIR/clients/pi_priv.key")
+PI_PUB=$(cat "$WG_DIR/clients/pi_pub.key")
+
+echo "==> Writing $CONF..."
+cat > "$CONF" <<EOF
+[Interface]
+PrivateKey = ${VPS_PRIV}
+Address = ${VPS_VPN_IP}/24
+ListenPort = ${WG_PORT}
+
+# We manage our own routes so VPS's own internet keeps working normally.
+Table = off
+
+PostUp = ip route add default dev %i table 100
+PostUp = sysctl -w net.ipv4.ip_forward=1
+PostUp = iptables -A FORWARD -i %i -j ACCEPT
+PostUp = iptables -A FORWARD -o %i -j ACCEPT
+
+PostDown = iptables -D FORWARD -o %i -j ACCEPT
+PostDown = iptables -D FORWARD -i %i -j ACCEPT
+PostDown = ip route del default dev %i table 100
+
+# Pi-at-home (exit gateway). 0.0.0.0/0 in AllowedIPs makes Pi the
+# cryptokey-route target for everything sent via wg0.
+[Peer]
+# name=pi
+PublicKey = ${PI_PUB}
+AllowedIPs = ${PI_VPN_IP}/32, 0.0.0.0/0
+EOF
+chmod 600 "$CONF"
+
+echo "==> Enabling and starting wg-quick@wg0..."
+systemctl enable --now wg-quick@wg0
+
+# Install the wg-* helpers
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+for tool in wg-add wg-rm wg-list; do
+  if [ -f "$SCRIPT_DIR/$tool" ]; then
+    install -m 755 "$SCRIPT_DIR/$tool" /usr/local/bin/$tool
+    echo "==> Installed /usr/local/bin/$tool"
+  fi
+done
+
+PUBLIC_IP=$(curl -4 -s ifconfig.me || echo "<find-me>")
+
+cat <<EOF
+
+==============================================================================
+ VPS WireGuard hub is up.
+==============================================================================
+  Public endpoint : ${PUBLIC_IP}:${WG_PORT} (UDP)
+  VPN subnet      : ${WG_SUBNET}
+  VPS pubkey      : ${VPS_PUB}
+  Pi pubkey       : ${PI_PUB}
+
+  --- Paste these into your Pi's .env when running pi/03-pi-as-exit.sh ---
+  VPS_PUBLIC_IP="${PUBLIC_IP}"
+  WG_PORT="${WG_PORT}"
+  VPS_PUB_KEY="${VPS_PUB}"
+  PI_PRIV_KEY="${PI_PRIV}"
+  PI_VPN_IP="${PI_VPN_IP}"
+
+  Next steps:
+    1. Copy those 5 lines to the Pi's .env.
+    2. On the Pi: run pi/01-update.sh, pi/02-static-ip.sh, pi/03-pi-as-exit.sh.
+    3. Back here, run: sudo wg-add <devicename>   (e.g. wg-add phone)
+==============================================================================
+EOF
