@@ -15,7 +15,7 @@
 require_not_root
 load_env
 
-for v in VPS_PUBLIC_IP WG_PORT VPS_PUB_KEY PI_PRIV_KEY PI_VPN_IP NET_IFACE; do
+for v in VPS_PUBLIC_IP WG_PORT VPS_PUB_KEY PI_PRIV_KEY PI_PSK PI_VPN_IP NET_IFACE; do
   [ -n "${!v:-}" ] || fail "Missing required .env variable: $v"
 done
 
@@ -56,6 +56,7 @@ PostDown = iptables -D FORWARD -i wg0 -d 192.168.0.0/16 -j REJECT
 
 [Peer]
 PublicKey = ${VPS_PUB_KEY}
+PresharedKey = ${PI_PSK}
 Endpoint = ${VPS_PUBLIC_IP}:${WG_PORT}
 # Tunnel only carries 10.10.0.0/24 — the Pi's normal internet still uses $NET_IFACE.
 AllowedIPs = 10.10.0.0/24

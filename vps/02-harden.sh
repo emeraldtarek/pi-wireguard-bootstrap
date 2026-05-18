@@ -46,8 +46,8 @@ else
   echo "    Nothing to do."
 fi
 
-echo "==> 3/3  Enabling ufw..."
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ufw >/dev/null
+echo "==> 3/4  Enabling ufw..."
+DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq ufw >/dev/null
 ufw allow 22/tcp        comment "ssh"        >/dev/null
 ufw allow "$WG_PORT"/udp comment "wireguard" >/dev/null
 ufw allow 80/tcp        comment "http"       >/dev/null
@@ -56,6 +56,20 @@ ufw default deny incoming  >/dev/null
 ufw default allow outgoing >/dev/null
 ufw --force enable >/dev/null
 ufw status verbose | sed 's/^/    /'
+
+echo "==> 4/4  Installing fail2ban with sshd jail..."
+DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq fail2ban >/dev/null
+cat > /etc/fail2ban/jail.d/sshd.local <<EOF
+[sshd]
+enabled = true
+backend = systemd
+maxretry = 5
+findtime = 10m
+bantime = 1h
+EOF
+systemctl enable --now fail2ban >/dev/null
+sleep 2
+fail2ban-client status sshd 2>/dev/null | sed 's/^/    /'
 
 cat <<EOF
 
@@ -67,7 +81,5 @@ cat <<EOF
      now:  sudo passwd ubuntu
      (Without one, "sudo" from that account will fail since NOPASSWD is gone.)
    - If you don't use the ubuntu account at all, delete it:  sudo userdel -r ubuntu
-   - Consider installing fail2ban for SSH brute-force throttling:
-       apt-get install -y fail2ban
 ==============================================================================
 EOF

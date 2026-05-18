@@ -29,15 +29,17 @@ if [ -f "$CONF" ]; then
   exit 0
 fi
 
-echo "==> Generating VPS + Pi keypairs..."
+echo "==> Generating VPS + Pi keypairs + PSK..."
 umask 077
 wg genkey | tee "$WG_DIR/vps_priv.key" | wg pubkey > "$WG_DIR/vps_pub.key"
 wg genkey | tee "$WG_DIR/clients/pi_priv.key" | wg pubkey > "$WG_DIR/clients/pi_pub.key"
+wg genpsk > "$WG_DIR/clients/pi_psk.key"
 
 VPS_PRIV=$(cat "$WG_DIR/vps_priv.key")
 VPS_PUB=$(cat "$WG_DIR/vps_pub.key")
 PI_PRIV=$(cat "$WG_DIR/clients/pi_priv.key")
 PI_PUB=$(cat "$WG_DIR/clients/pi_pub.key")
+PI_PSK=$(cat "$WG_DIR/clients/pi_psk.key")
 
 echo "==> Writing $CONF..."
 cat > "$CONF" <<EOF
@@ -69,6 +71,7 @@ PostDown = ip route del default dev %i table 100
 [Peer]
 # name=pi
 PublicKey = ${PI_PUB}
+PresharedKey = ${PI_PSK}
 AllowedIPs = ${PI_VPN_IP}/32, 0.0.0.0/0
 EOF
 chmod 600 "$CONF"
@@ -102,6 +105,7 @@ cat <<EOF
   WG_PORT="${WG_PORT}"
   VPS_PUB_KEY="${VPS_PUB}"
   PI_PRIV_KEY="${PI_PRIV}"
+  PI_PSK="${PI_PSK}"
   PI_VPN_IP="${PI_VPN_IP}"
 
   Next steps:
