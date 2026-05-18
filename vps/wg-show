@@ -8,7 +8,7 @@ NAME="${1:-}"
 CONF=/etc/wireguard/${NAME}.conf
 [ -f "$CONF" ] || { echo "No config for $NAME at $CONF. Use \"wg-list\" to see known clients." >&2; exit 1; }
 
-echo "--- Config (~/Desktop import) ---"
+echo "--- Config (for desktop import) ---"
 cat "$CONF"
 echo
 echo "--- QR code (scan with WireGuard mobile app) ---"

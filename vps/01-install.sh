@@ -109,7 +109,7 @@ cat <<EOF
   PI_VPN_IP="${PI_VPN_IP}"
 
   Next steps:
-    1. Copy those 5 lines to the Pi's .env.
+    1. Copy those 6 lines to the Pi's .env.
     2. On the Pi: run pi/01-update.sh, pi/02-static-ip.sh, pi/03-pi-as-exit.sh.
     3. Back here, run: sudo wg-add <devicename>   (e.g. wg-add phone)
 ==============================================================================

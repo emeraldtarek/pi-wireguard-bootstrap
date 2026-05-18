@@ -7,9 +7,9 @@
 # the home network's public IP.
 #
 # Required .env vars:
-#   VPS_PUBLIC_IP, WG_PORT, VPS_PUB_KEY, PI_PRIV_KEY, PI_VPN_IP, NET_IFACE
+#   VPS_PUBLIC_IP, WG_PORT, VPS_PUB_KEY, PI_PRIV_KEY, PI_PSK, PI_VPN_IP, NET_IFACE
 #
-# All printed by the VPS-side 01-install.sh.
+# All but NET_IFACE are printed by the VPS-side 01-install.sh.
 
 . "$(dirname "$0")/../lib/common.sh"
 require_not_root

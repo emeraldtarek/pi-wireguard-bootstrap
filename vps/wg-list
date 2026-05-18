@@ -20,7 +20,7 @@ awk "
   /^\[Peer\]/ { in_peer=1; name=\"\"; ip=\"\"; pub=\"\"; next }
   in_peer && /^# name=/ { name=substr(\$0, 8); next }
   in_peer && /^PublicKey/ { pub=\$3; next }
-  in_peer && /^AllowedIPs/ { sub(\"/32\", \"\", \$3); ip=\$3; next }
+  in_peer && /^AllowedIPs/ { sub(\"/32\", \"\", \$3); sub(\",\$\", \"\", \$3); ip=\$3; next }
   in_peer && (/^\[/ || /^$/) {
     if (name != \"\" && pub != \"\") print name \"|\" ip \"|\" pub
     in_peer=(\$0 ~ /^\[Peer\]/) ? 1 : 0

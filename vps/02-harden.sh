@@ -12,13 +12,15 @@
 #      first with `passwd ubuntu` or you'll lock yourself out of sudo.
 #   3. Enables ufw with: SSH, WG_PORT/udp, 80/tcp, 443/tcp inbound; everything
 #      else denied. Existing connections survive `ufw enable`.
+#   4. Installs fail2ban with an sshd jail (5 fails / 10 min -> 1 h ban) so
+#      brute-force probes auto-ban themselves.
 
 set -euo pipefail
 [ "$EUID" -eq 0 ] || { echo "Run with sudo." >&2; exit 1; }
 
 WG_PORT="${WG_PORT:-41194}"
 
-echo "==> 1/3  Installing SSH hardening snippet..."
+echo "==> 1/4  Installing SSH hardening snippet..."
 cat > /etc/ssh/sshd_config.d/00-harden.conf <<'EOF'
 # Installed by 02-harden.sh — overrides cloud-init defaults that would
 # otherwise re-enable password auth. Filename starts with 00- so sshd's
@@ -33,7 +35,7 @@ systemctl reload ssh
 echo "    sshd reloaded. Effective values:"
 sshd -T | grep -iE '^(permitrootlogin|passwordauth|kbdinteractive)' | sed 's/^/      /'
 
-echo "==> 2/3  Tightening cloud-init NOPASSWD sudo (if present)..."
+echo "==> 2/4  Tightening cloud-init NOPASSWD sudo (if present)..."
 CI_SUDO=/etc/sudoers.d/90-cloud-init-users
 if [ -f "$CI_SUDO" ] && grep -q 'NOPASSWD' "$CI_SUDO"; then
   TMP=$(mktemp)

@@ -47,18 +47,15 @@ Phone / Laptop (anywhere) ──UDP──> VPS (public IP) ──UDP──> Pi a
 ├── lib/common.sh
 ├── vps/                 ← run these ONCE on the VPS
 │   ├── 01-install.sh    ← installs WG, generates keys, writes hub config, prints Pi creds
-│   ├── 02-harden.sh     ← key-only SSH, sudo passwords, ufw — run after 01
+│   ├── 02-harden.sh     ← key-only SSH, sudo passwords, ufw, fail2ban — run after 01
 │   ├── wg-add           ← add a client (phone, laptop, ...) — generates QR + config
 │   ├── wg-rm            ← revoke a client
 │   ├── wg-list          ← list clients with handshake / transfer stats
 │   └── wg-show          ← re-print an existing client's config + QR code
-├── pi/                  ← run these on the Pi
-│   ├── 01-update.sh     ← apt update + full-upgrade (slow on Pi Zero)
-│   ├── 02-static-ip.sh  ← static LAN IP via nmcli, reboots
-│   └── 03-pi-as-exit.sh ← installs WG, writes client config with NAT, starts the tunnel
-└── legacy-pivpn/        ← OLD: classic PiVPN install (only works if you DON'T have CGNAT)
-    ├── 03-pivpn-install.sh
-    └── 04-add-client.sh
+└── pi/                  ← run these on the Pi
+    ├── 01-update.sh     ← apt update + full-upgrade (slow on Pi Zero)
+    ├── 02-static-ip.sh  ← static LAN IP via nmcli, reboots
+    └── 03-pi-as-exit.sh ← installs WG, writes client config with NAT, starts the tunnel
 ```
 
 ## End-to-end setup
@@ -72,10 +69,10 @@ cd pi-wireguard-bootstrap/vps
 sudo ./01-install.sh
 ```
 
-At the end it prints a block of 5 values (VPS IP, port, pubkey, Pi private key, Pi VPN IP).
-**Copy these — you'll paste them into the Pi's `.env`.**
+At the end it prints a block of 6 values (VPS IP, port, pubkey, Pi private key,
+Pi PSK, Pi VPN IP). **Copy these — you'll paste them into the Pi's `.env`.**
 
-Then harden the host (key-only SSH, no NOPASSWD sudo, ufw):
+Then harden the host (key-only SSH, no NOPASSWD sudo, ufw, fail2ban):
 
 ```bash
 sudo ./02-harden.sh
@@ -91,7 +88,7 @@ ssh pi@<pi-ip>
 git clone https://github.com/<you>/pi-wireguard-bootstrap.git
 cd pi-wireguard-bootstrap
 cp .env.example .env
-nano .env                      # paste the 5 VPS-side values + edit LAN settings
+nano .env                      # paste the 6 VPS-side values + edit LAN settings
 ./pi/01-update.sh              # slow on Pi Zero W (~10–20 min)
 ./pi/02-static-ip.sh           # reboots; reconnect at the new static IP
 cd pi-wireguard-bootstrap
@@ -134,31 +131,18 @@ sudo wg-rm laptop        # revoke a device (immediate; removes peer from live WG
 - **Slow throughput**: Pi Zero W maxes out around 20–40 Mbps due to ARMv6 + WiFi. Use a
   Pi 4 / 5 with ethernet if you need more.
 
-## When to use `legacy-pivpn/` instead
-
-If your home ISP gives you a **real public IPv4** (no CGNAT) and you don't want to pay
-for a VPS, the original PiVPN flow is simpler:
-
-1. Run `pi/01-update.sh` and `pi/02-static-ip.sh` as above.
-2. Run `legacy-pivpn/03-pivpn-install.sh`.
-3. Port-forward UDP `WG_PORT` on your router to the Pi.
-4. Run `legacy-pivpn/04-add-client.sh phone`.
-
-To check whether you're on CGNAT, look at your router's WAN IP page:
-- IPv4 starting with `100.64.x.x` – `100.127.x.x` → CGNAT
-- IPv4 starting with `10.x.x.x`, `172.16-31.x.x`, `192.168.x.x` → CGNAT (or double-NAT)
-- Public-looking IPv4 (e.g., `50.x.x.x`, `99.x.x.x`) → probably fine, but verify by
-  testing port forwarding from an external network. **Some ISPs (e.g., Virgin Plus
-  Canada, post-2025) assign a private WAN IP even though `ifconfig.me` returns a
-  public-looking IP. Check the modem's WAN page, not just `ifconfig.me`.**
-
 ## Security notes
 
-- The `.env` file contains the Pi's WireGuard private key. Keep it readable only by
-  the user who runs the scripts. `.gitignore` is set to never commit it.
+- The `.env` file contains the Pi's WireGuard private key and PSK. Keep it readable
+  only by the user who runs the scripts. `.gitignore` is set to never commit it.
 - `wg-add` writes client configs to `/etc/wireguard/<name>.conf` on the VPS. These
-  contain client private keys. Anyone with root on the VPS sees them — which is
-  acceptable since they already control the WG hub.
-- Use SSH key auth, disable password SSH on both VPS and Pi.
-- Updates: the VPS install enables `unattended-upgrades` is NOT done by these
-  scripts. If you want it: `sudo apt install unattended-upgrades; sudo dpkg-reconfigure -plow unattended-upgrades`.
+  contain client private keys. Anyone with root on the VPS sees them — acceptable
+  since they already control the WG hub, but worth knowing.
+- `vps/02-harden.sh` handles the host-level basics: key-only SSH, NOPASSWD sudo
+  removal, ufw default-deny inbound, fail2ban on the sshd jail. Run it after `01`.
+- The VPS↔Pi tunnel uses a PresharedKey on top of Noise IK — a hedge against
+  future cryptanalysis of Curve25519 ("harvest now, decrypt later").
+- The Pi rejects forwarded traffic to RFC1918 destinations (`10/8`, `172.16/12`,
+  `192.168/16`) so a VPN client can't pivot to your home LAN through the tunnel.
+- Ubuntu cloud images enable `unattended-upgrades` by default. Verify with
+  `systemctl is-active unattended-upgrades`.
