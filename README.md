@@ -47,6 +47,7 @@ Phone / Laptop (anywhere) ──UDP──> VPS (public IP) ──UDP──> Pi a
 ├── lib/common.sh
 ├── vps/                 ← run these ONCE on the VPS
 │   ├── 01-install.sh    ← installs WG, generates keys, writes hub config, prints Pi creds
+│   ├── 02-harden.sh     ← key-only SSH, sudo passwords, ufw — run after 01
 │   ├── wg-add           ← add a client (phone, laptop, ...) — generates QR + config
 │   ├── wg-rm            ← revoke a client
 │   ├── wg-list          ← list clients with handshake / transfer stats
@@ -73,6 +74,15 @@ sudo ./01-install.sh
 
 At the end it prints a block of 5 values (VPS IP, port, pubkey, Pi private key, Pi VPN IP).
 **Copy these — you'll paste them into the Pi's `.env`.**
+
+Then harden the host (key-only SSH, no NOPASSWD sudo, ufw):
+
+```bash
+sudo ./02-harden.sh
+```
+
+Make sure your SSH public key is in `/root/.ssh/authorized_keys` BEFORE running
+this — afterwards, password SSH is disabled.
 
 ### 2. On the Pi — apt update, static IP, become exit gateway
 

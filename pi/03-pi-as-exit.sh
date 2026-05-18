@@ -38,6 +38,11 @@ Address = ${PI_VPN_IP}/24
 
 # Enable forwarding + NAT outbound on $NET_IFACE so client traffic exits with home IP.
 PostUp = sysctl -w net.ipv4.ip_forward=1
+# Block VPN clients from reaching anything on RFC1918 home/LAN ranges through
+# the Pi. Order matters: REJECTs must come before the wg0 -> $NET_IFACE ACCEPT.
+PostUp = iptables -A FORWARD -i wg0 -d 192.168.0.0/16 -j REJECT
+PostUp = iptables -A FORWARD -i wg0 -d 172.16.0.0/12 -j REJECT
+PostUp = iptables -A FORWARD -i wg0 -d 10.0.0.0/8 -j REJECT
 PostUp = iptables -A FORWARD -i wg0 -o ${NET_IFACE} -j ACCEPT
 PostUp = iptables -A FORWARD -i ${NET_IFACE} -o wg0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 PostUp = iptables -t nat -A POSTROUTING -o ${NET_IFACE} -j MASQUERADE
@@ -45,6 +50,9 @@ PostUp = iptables -t nat -A POSTROUTING -o ${NET_IFACE} -j MASQUERADE
 PostDown = iptables -t nat -D POSTROUTING -o ${NET_IFACE} -j MASQUERADE
 PostDown = iptables -D FORWARD -i ${NET_IFACE} -o wg0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 PostDown = iptables -D FORWARD -i wg0 -o ${NET_IFACE} -j ACCEPT
+PostDown = iptables -D FORWARD -i wg0 -d 10.0.0.0/8 -j REJECT
+PostDown = iptables -D FORWARD -i wg0 -d 172.16.0.0/12 -j REJECT
+PostDown = iptables -D FORWARD -i wg0 -d 192.168.0.0/16 -j REJECT
 
 [Peer]
 PublicKey = ${VPS_PUB_KEY}
