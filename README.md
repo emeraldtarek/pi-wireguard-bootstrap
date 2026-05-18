@@ -91,6 +91,9 @@ cp .env.example .env
 nano .env                      # paste the 6 VPS-side values + edit LAN settings
 ./pi/01-update.sh              # slow on Pi Zero W (~10–20 min)
 ./pi/02-static-ip.sh           # reboots; reconnect at the new static IP
+
+# After the reboot, SSH back in (now at $STATIC_IP) and continue:
+ssh pi@<new-static-ip>
 cd pi-wireguard-bootstrap
 ./pi/03-pi-as-exit.sh
 ```
@@ -100,6 +103,7 @@ When `pi/03` finishes, the Pi pings the VPS over the tunnel to confirm.
 ### 3. Back on the VPS — add devices
 
 ```bash
+ssh root@vps
 sudo wg-add phone        # generates keys, allocates next free 10.10.0.x IP, prints QR + config
 sudo wg-add laptop
 sudo wg-add ipad
@@ -128,6 +132,9 @@ sudo wg-rm laptop        # revoke a device (immediate; removes peer from live WG
   — there should be a `from all iif wg0 lookup 100` line. That rule is installed by
   `01-install.sh` via the `[Interface]` `PostUp` and applies to every client automatically.
   If missing, restart `wg-quick@wg0`.
+- **Pi shows handshakes sent but `0 B received`**: the PSK on the Pi's `.env`
+  doesn't match the VPS's pi peer. Re-copy `PI_PSK` from `vps/01-install.sh`'s
+  banner output, then `sudo wg-quick down wg0 && sudo wg-quick up wg0` on the Pi.
 - **Slow throughput**: Pi Zero W maxes out around 20–40 Mbps due to ARMv6 + WiFi. Use a
   Pi 4 / 5 with ethernet if you need more.
 
