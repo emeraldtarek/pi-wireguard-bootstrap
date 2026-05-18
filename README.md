@@ -30,13 +30,25 @@ Phone / Laptop (anywhere) ──UDP──> VPS (public IP) ──UDP──> Pi a
 
 ## Prerequisites
 
-1. **A small VPS** with a public IPv4 (~$4–6/mo plans work fine). Anywhere outside
-   the country you'll be travelling to. Europe is a good default.
-2. **A Raspberry Pi at home** flashed with Raspberry Pi OS Lite (latest). Use
-   Raspberry Pi Imager's "advanced options" to pre-set hostname, user/password,
-   WiFi, and SSH public key.
-3. **SSH access** to both, by key.
-4. **CGNAT is fine.** Public IPv4 at home is fine. This works either way.
+**Hardware + OS**
+- A Raspberry Pi at home with Raspberry Pi OS Lite flashed.
+- A small Linux VPS (Ubuntu / Debian) with public IPv4, ~$4–6/mo. Pick a region outside the country you'll be travelling to.
+- SSH key-based access to both. CGNAT at home is fine.
+
+**Flash the Pi headlessly**
+Use [Raspberry Pi Imager](https://www.raspberrypi.com/documentation/computers/getting-started.html) → "Edit Settings" before writing, and pre-set: hostname, username/password, WiFi, locale, and SSH → "Allow public-key authentication only" with your `~/.ssh/id_*.pub` pasted in. See the official [headless config docs](https://www.raspberrypi.com/documentation/computers/configuration.html) if anything's unclear. After first boot, `ssh <user>@<hostname>.local` should land you in.
+
+**Pick the Pi's static IP**
+`pi/02-static-ip.sh` sets the static IP on the Pi itself via NetworkManager — no router DHCP reservation needed. But the `STATIC_IP` you pick **must be outside your router's DHCP pool**, or DHCP can hand the same address to another device and conflict. Find the DHCP range in your router's admin page, then pick something below or above it.
+
+Once you can SSH into the Pi, grab the rest of the `.env` values from it:
+
+```bash
+ip route | awk '/default/{print $3}'   # LAN_GATEWAY (router IP)
+ip -o link | awk -F': ' '{print $2}'   # NET_IFACE  (usually wlan0 or eth0)
+```
+
+`LAN_PREFIX` is almost always `24`.
 
 ## Repo layout
 
