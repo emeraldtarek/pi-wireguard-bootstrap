@@ -64,7 +64,7 @@ Phone / Laptop (anywhere) ──UDP──> VPS (public IP) ──UDP──> Pi a
 
 ```bash
 ssh root@vps
-git clone https://github.com/<you>/pi-wireguard-bootstrap.git
+git clone https://github.com/emeraldtarek/pi-wireguard-bootstrap.git
 cd pi-wireguard-bootstrap/vps
 sudo ./01-install.sh
 ```
@@ -85,7 +85,7 @@ this — afterwards, password SSH is disabled.
 
 ```bash
 ssh pi@<pi-ip>
-git clone https://github.com/<you>/pi-wireguard-bootstrap.git
+git clone https://github.com/emeraldtarek/pi-wireguard-bootstrap.git
 cd pi-wireguard-bootstrap
 cp .env.example .env
 nano .env                      # paste the 6 VPS-side values + edit LAN settings
