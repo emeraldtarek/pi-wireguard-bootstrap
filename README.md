@@ -116,9 +116,11 @@ sudo wg-rm laptop        # revoke a device (immediate; removes peer from live WG
 - **Phone shows VPN ON but no internet**: most often the Pi tunnel is down. Check `ssh pi
   sudo wg show` — look for a recent handshake with the VPS. PersistentKeepalive=25 should
   keep it alive; if not, the Pi may have lost WiFi.
-- **Phone exits with VPS's IP instead of home IP**: VPS policy routing isn't matching.
-  Check `ssh vps "sudo ip rule"` — there should be `from 10.10.0.x lookup 100` for each
-  client. The `wg-add` script adds these automatically; if missing, restart `wg-quick@wg0`.
+- **Phone exits with VPS's IP instead of home IP** (or no internet at all): VPS policy
+  routing isn't sending forwarded client traffic to the Pi. Check `ssh vps "sudo ip rule"`
+  — there should be a `from all iif wg0 lookup 100` line. That rule is installed by
+  `01-install.sh` via the `[Interface]` `PostUp` and applies to every client automatically.
+  If missing, restart `wg-quick@wg0`.
 - **Slow throughput**: Pi Zero W maxes out around 20–40 Mbps due to ARMv6 + WiFi. Use a
   Pi 4 / 5 with ethernet if you need more.
 

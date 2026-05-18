@@ -50,12 +50,18 @@ ListenPort = ${WG_PORT}
 Table = off
 
 PostUp = ip route add default dev %i table 100
+# Send everything arriving on wg0 (decapsulated client traffic) to table 100,
+# whose default route is wg0 — cryptokey-routes it to the pi peer (0.0.0.0/0).
+# Without this, forwarded client packets fall through to the main table and
+# leak out eth0 with their VPN source IP.
+PostUp = ip rule add iif %i table 100
 PostUp = sysctl -w net.ipv4.ip_forward=1
 PostUp = iptables -A FORWARD -i %i -j ACCEPT
 PostUp = iptables -A FORWARD -o %i -j ACCEPT
 
 PostDown = iptables -D FORWARD -o %i -j ACCEPT
 PostDown = iptables -D FORWARD -i %i -j ACCEPT
+PostDown = ip rule del iif %i table 100
 PostDown = ip route del default dev %i table 100
 
 # Pi-at-home (exit gateway). 0.0.0.0/0 in AllowedIPs makes Pi the
