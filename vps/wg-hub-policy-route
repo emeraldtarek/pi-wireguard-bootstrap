@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# wg-hub-policy-route — restore the VPS hub's policy routing for wg0.
+#
+# wg-quick@wg0's PostUp installs `ip rule add iif wg0 table 100` (table 100's
+# default route is `dev wg0`, which cryptokey-routes forwarded client traffic
+# to the Pi peer). But a systemd-networkd restart — e.g. an unattended systemd
+# package upgrade — FLUSHES ip rules it doesn't own, silently deleting that
+# rule while wg-quick stays up. Symptom: clients connect (handshakes fine) but
+# have no internet, because decapsulated client packets fall through to the
+# main table and leak out eth0 with a 10.10.0.x source.
+#
+# Driven by wg-hub-policy-route.service (PartOf=systemd-networkd.service), this
+# re-adds the rule every time networkd restarts. Idempotent — safe to re-run.
+set -euo pipefail
+
+IFACE="${WG_IFACE:-wg0}"
+TABLE="${WG_TABLE:-100}"
+
+case "${1:-up}" in
+  up)
+    # ip rule add is NOT idempotent (it happily creates duplicates), so guard it.
+    ip rule show | grep -q "iif $IFACE lookup $TABLE" \
+      || ip rule add iif "$IFACE" lookup "$TABLE"
+    # Belt-and-suspenders: restore the table-100 default route too. networkd
+    # leaves it alone today, but re-adding is cheap and keeps the path whole.
+    # Needs wg0 to exist; skip quietly if the tunnel isn't up yet.
+    if ip link show "$IFACE" >/dev/null 2>&1; then
+      ip route show table "$TABLE" | grep -q "default dev $IFACE" \
+        || ip route add default dev "$IFACE" table "$TABLE"
+    fi
+    ;;
+  down)
+    ip rule del iif "$IFACE" lookup "$TABLE" 2>/dev/null || true
+    ;;
+  *)
+    echo "usage: $(basename "$0") {up|down}" >&2
+    exit 2
+    ;;
+esac

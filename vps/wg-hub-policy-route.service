@@ -1,0 +1,21 @@
+[Unit]
+Description=Restore WireGuard hub policy routing for wg0 (survives systemd-networkd restarts)
+Documentation=https://github.com/emeraldtarek/pi-wireguard-bootstrap
+# Run after networkd is up and after the tunnel exists.
+After=systemd-networkd.service wg-quick@wg0.service
+Wants=wg-quick@wg0.service
+# A systemd-networkd restart flushes the ip rule this unit installs. PartOf=
+# makes systemd restart THIS unit whenever networkd is restarted, so the rule
+# is re-added immediately after networkd flushes it. After= above orders our
+# re-add to run once networkd has finished reconfiguring.
+PartOf=systemd-networkd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Ensure-only on start (idempotent); no ExecStop, so we never tear the rule
+# down ourselves — wg-quick@wg0's PostDown still cleans it up on tunnel stop.
+ExecStart=/usr/local/sbin/wg-hub-policy-route up
+
+[Install]
+WantedBy=multi-user.target
