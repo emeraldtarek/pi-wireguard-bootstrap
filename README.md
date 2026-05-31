@@ -63,7 +63,9 @@ ip -o link | awk -F': ' '{print $2}'   # NET_IFACE  (usually wlan0 or eth0)
 │   ├── wg-add           ← add a client (phone, laptop, ...) — generates QR + config
 │   ├── wg-rm            ← revoke a client
 │   ├── wg-list          ← list clients with handshake / transfer stats
-│   └── wg-show          ← re-print an existing client's config + QR code
+│   ├── wg-show          ← re-print an existing client's config + QR code
+│   ├── wg-hub-policy-route          ← re-adds the wg0→table-100 policy rule (idempotent)
+│   └── wg-hub-policy-route.service  ← runs it on every systemd-networkd restart
 └── pi/                  ← run these on the Pi
     ├── 01-update.sh     ← apt update + full-upgrade (slow on Pi Zero)
     ├── 02-static-ip.sh  ← static LAN IP via nmcli, reboots
@@ -143,7 +145,12 @@ sudo wg-rm laptop        # revoke a device (immediate; removes peer from live WG
   routing isn't sending forwarded client traffic to the Pi. Check `ssh vps "sudo ip rule"`
   — there should be a `from all iif wg0 lookup 100` line. That rule is installed by
   `01-install.sh` via the `[Interface]` `PostUp` and applies to every client automatically.
-  If missing, restart `wg-quick@wg0`.
+  If missing, restart `wg-quick@wg0` (or just `sudo ip rule add iif wg0 lookup 100`).
+  **Note:** a `systemd-networkd` restart (e.g. an unattended systemd upgrade) silently
+  flushes this rule while the tunnel stays up — the VPN keeps handshaking but all clients
+  lose internet. `wg-hub-policy-route.service` (installed by `01-install.sh`) guards against
+  this by re-adding the rule on every networkd restart; confirm it's active with
+  `ssh vps "systemctl status wg-hub-policy-route"`.
 - **Pi shows handshakes sent but `0 B received`**: the PSK on the Pi's `.env`
   doesn't match the VPS's pi peer. Re-copy `PI_PSK` from `vps/01-install.sh`'s
   banner output, then `sudo wg-quick down wg0 && sudo wg-quick up wg0` on the Pi.

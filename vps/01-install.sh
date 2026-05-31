@@ -24,8 +24,39 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wireguard wireguard-tools 
 mkdir -p "$WG_DIR/clients"
 chmod 700 "$WG_DIR"
 
+# Install the wg-* client helpers, the policy-route guard script, and its
+# systemd unit. Idempotent and independent of hub generation, so it also runs
+# on re-runs against an existing hub (below) to pick up new/updated tooling.
+install_helpers_and_units() {
+  local script_dir
+  script_dir="$(cd "$(dirname "$0")" && pwd)"
+
+  for tool in wg-add wg-rm wg-list wg-show; do
+    if [ -f "$script_dir/$tool" ]; then
+      install -m 755 "$script_dir/$tool" "/usr/local/bin/$tool"
+      echo "==> Installed /usr/local/bin/$tool"
+    fi
+  done
+
+  # Re-adds the `iif wg0 table 100` rule after any systemd-networkd restart
+  # (which silently flushes it). Without this the tunnel keeps handshaking but
+  # clients lose internet until the next reboot re-runs wg-quick's PostUp.
+  if [ -f "$script_dir/wg-hub-policy-route" ]; then
+    install -m 755 "$script_dir/wg-hub-policy-route" /usr/local/sbin/wg-hub-policy-route
+    echo "==> Installed /usr/local/sbin/wg-hub-policy-route"
+  fi
+  if [ -f "$script_dir/wg-hub-policy-route.service" ]; then
+    install -m 644 "$script_dir/wg-hub-policy-route.service" \
+      /etc/systemd/system/wg-hub-policy-route.service
+    systemctl daemon-reload
+    systemctl enable --now wg-hub-policy-route.service
+    echo "==> Enabled wg-hub-policy-route.service"
+  fi
+}
+
 if [ -f "$CONF" ]; then
   echo "==> $CONF already exists — skipping hub generation. Re-run wg-add for new clients."
+  install_helpers_and_units
   exit 0
 fi
 
@@ -79,14 +110,7 @@ chmod 600 "$CONF"
 echo "==> Enabling and starting wg-quick@wg0..."
 systemctl enable --now wg-quick@wg0
 
-# Install the wg-* helpers
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-for tool in wg-add wg-rm wg-list wg-show; do
-  if [ -f "$SCRIPT_DIR/$tool" ]; then
-    install -m 755 "$SCRIPT_DIR/$tool" /usr/local/bin/$tool
-    echo "==> Installed /usr/local/bin/$tool"
-  fi
-done
+install_helpers_and_units
 
 PUBLIC_IP=$(curl -4 -s ifconfig.me || echo "<find-me>")
 
