@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 # wg-rm <name>   — revoke a client peer and remove its config.
+#
+# Robust against partial state: finds the peer's public key from its key file
+# OR from the wg0.conf "# name=" marker, rewrites the config dropping exactly
+# that one [Peer] block, and self-checks the result (peer count dropped by one
+# AND the file still parses) before touching the live interface — restoring the
+# backup and aborting if anything looks wrong. A timestamped backup is always
+# kept.
 set -euo pipefail
 [ "$EUID" -eq 0 ] || { echo "Run with sudo." >&2; exit 1; }
 NAME="${1:-}"
@@ -7,31 +14,66 @@ NAME="${1:-}"
 
 WG_DIR=/etc/wireguard
 CONF=$WG_DIR/wg0.conf
+[ -f "$CONF" ] || { echo "$CONF not found" >&2; exit 1; }
 
-PUB_FILE="$WG_DIR/clients/${NAME}_pub.key"
-[ -f "$PUB_FILE" ] || { echo "Unknown client: $NAME" >&2; exit 1; }
-PUB=$(cat "$PUB_FILE")
+# The config is the source of truth — refuse if the client isn't in it.
+grep -q "^# name=${NAME}$" "$CONF" || {
+  echo "Unknown client: $NAME (no '# name=$NAME' in $CONF)" >&2; exit 1; }
 
-# Remove peer from live WG (immediate revoke)
-wg set wg0 peer "$PUB" remove
+# Public key for the live revoke: prefer a stored key file, else read it from
+# the config block that follows the matching name marker (handles lost keys).
+PUB=""
+if [ -f "$WG_DIR/clients/${NAME}_pub.key" ]; then
+  PUB=$(cat "$WG_DIR/clients/${NAME}_pub.key")
+elif [ -f "$WG_DIR/${NAME}_pub.key" ]; then
+  PUB=$(cat "$WG_DIR/${NAME}_pub.key")
+else
+  PUB=$(awk -v n="# name=${NAME}" '
+    $0==n {found=1; next}
+    found && /^\[Peer\]/ {exit}
+    found && /^PublicKey/ {print $3; exit}
+  ' "$CONF")
+fi
 
-# Remove peer block from wg0.conf (matches # name=$NAME marker)
-awk -v name="$NAME" "
-  BEGIN { skip=0 }
-  /^\[Peer\]/ { peer_start=NR; buf=\$0; next }
-  peer_start && /^# name=/ {
-    if (\$0 == \"# name=\" name) { skip=1; peer_start=0; buf=\"\"; next }
-    else { print buf; print \$0; peer_start=0; buf=\"\"; next }
-  }
-  peer_start { buf = buf \"\n\" \$0; next }
-  skip && /^\[/  { skip=0; print \"\"; print \$0; next }
-  skip && /^$/  { next }
-  skip { next }
+# Always back up before rewriting (this is what makes mistakes recoverable).
+BK="$CONF.bak.$(date +%s)"
+cp "$CONF" "$BK"
+before=$(grep -c '^\[Peer\]' "$CONF")
+
+# Rewrite: buffer each [Peer] block and emit it unless it carries the target
+# "# name=" marker. Lines before the first [Peer] (the [Interface] block, blank
+# lines and comments included) pass through untouched.
+awk -v name="$NAME" '
+  function flush(){ if(buf!=""){ if(!drop) printf "%s", buf; buf=""; drop=0 } }
+  /^\[Peer\]/ { flush(); buf=$0 ORS; next }
+  buf!="" { buf=buf $0 ORS; if($0=="# name=" name) drop=1; next }
   { print }
-" "$CONF" > "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
-chmod 600 "$CONF"
+  END { flush() }
+' "$CONF" > "$CONF.new"
+after=$(grep -c '^\[Peer\]' "$CONF.new")
 
-# Delete client files
-rm -f "$WG_DIR/${NAME}.conf" "$WG_DIR/clients/${NAME}_"*.key
+# Refuse to install a config that didn't drop exactly one peer.
+if [ "$after" -ne "$((before - 1))" ]; then
+  echo "Aborting: expected $((before-1)) peers after removal, got $after." >&2
+  echo "$CONF left unchanged (backup at $BK)." >&2
+  rm -f "$CONF.new"; exit 1
+fi
+install -m 600 "$CONF.new" "$CONF"; rm -f "$CONF.new"
 
-echo "Removed client: $NAME (pubkey: ${PUB:0:16}...)"
+# Refuse to keep a config that won't parse — restore and abort.
+if ! wg-quick strip wg0 >/dev/null 2>&1; then
+  echo "Aborting: rewritten $CONF failed to parse; restoring backup." >&2
+  cp "$BK" "$CONF"; exit 1
+fi
+
+# Config is safely updated — now revoke on the live interface (tolerate absent).
+if [ -n "$PUB" ]; then
+  wg set wg0 peer "$PUB" remove 2>/dev/null || true
+  # Reconcile live state with the file without disturbing other peers.
+  wg syncconf wg0 <(wg-quick strip wg0)
+fi
+
+# Best-effort cleanup of client files (new and legacy locations).
+rm -f "$WG_DIR/${NAME}.conf" "$WG_DIR/clients/${NAME}_"*.key "$WG_DIR/${NAME}_"*.key
+
+echo "Removed client: $NAME${PUB:+ (pubkey: ${PUB:0:16}...)}  [$before -> $after peers, backup: $BK]"
