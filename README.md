@@ -69,7 +69,7 @@ ip -o link | awk -F': ' '{print $2}'   # NET_IFACE  (usually wlan0 or eth0)
 └── pi/                  ← run these on the Pi
     ├── 01-update.sh     ← apt update + full-upgrade (slow on Pi Zero)
     ├── 02-static-ip.sh  ← static LAN IP via nmcli, reboots
-    └── 03-pi-as-exit.sh ← installs WG, writes client config with NAT, starts the tunnel
+    └── 03-pi-as-exit.sh ← installs WG + dnsmasq, writes config with NAT/MSS-clamp, starts the tunnel
 ```
 
 ## End-to-end setup
@@ -156,6 +156,32 @@ sudo wg-rm laptop        # revoke a device (immediate; removes peer from live WG
   banner output, then `sudo wg-quick down wg0 && sudo wg-quick up wg0` on the Pi.
 - **Slow throughput**: Pi Zero W maxes out around 20–40 Mbps due to ARMv6 + WiFi. Use a
   Pi 4 / 5 with ethernet if you need more.
+- **Clients have no DNS / can't resolve names**: client configs from `wg-add` point `DNS`
+  at the Pi's tunnel IP (`10.10.0.2`), where `dnsmasq` answers and forwards to your home
+  router. Confirm it's up with `ssh pi "systemctl status dnsmasq"` and that it's listening
+  with `ssh pi "sudo ss -lunp | grep ':53'"`. By default it forwards to `LAN_GATEWAY`; set
+  `CLIENT_DNS_UPSTREAM` in the Pi's `.env` and re-run `pi/03-pi-as-exit.sh` to point it
+  elsewhere. Clients created before this change still use public resolvers — re-run
+  `wg-add` (or `wg-show`) to regenerate them.
+
+## Looking less like a VPN
+
+This setup already exits from your **home residential IP**, which sidesteps the most common
+VPN check (datacenter-IP reputation lists). Two further tweaks reduce fingerprinting:
+
+- **MSS clamping + a pinned 1380 MTU** (VPS and Pi `wg0`, plus client configs) keep the
+  negotiated TCP MSS consistent and stop large segments from black-holing across the
+  phone→VPS→Pi double hop. A stalled, retransmit-heavy connection is both a usability bug
+  and a behavioral tell.
+- **DNS through the Pi** (`dnsmasq` → home router) means client lookups egress your home
+  network exactly like any other device, instead of hitting `1.1.1.1`/`8.8.8.8` from a
+  residential IP and letting CDNs geo-steer somewhere inconsistent with the exit.
+
+What this **can't** hide: the extra latency of the double hop. An app that measures
+round-trip time and compares it against the exit IP's expected geolocation (RTT
+triangulation) can still infer a tunnel — that's inherent to bouncing through the VPS to
+beat CGNAT. Mobile apps may also compare the device's SIM/carrier country, GPS, timezone
+and locale against the IP; align those on the device if an app keys on them.
 
 ## Security notes
 

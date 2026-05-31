@@ -78,6 +78,9 @@ cat > "$CONF" <<EOF
 PrivateKey = ${VPS_PRIV}
 Address = ${VPS_VPN_IP}/24
 ListenPort = ${WG_PORT}
+# Match the client and Pi tunnel MTU (1380) so the inner path is uniform across
+# the phone->VPS->Pi double hop and the MSS clamp below resolves to one value.
+MTU = 1380
 
 # We manage our own routes so VPS's own internet keeps working normally.
 Table = off
@@ -91,7 +94,13 @@ PostUp = ip rule add iif %i table 100
 PostUp = sysctl -w net.ipv4.ip_forward=1
 PostUp = iptables -A FORWARD -i %i -j ACCEPT
 PostUp = iptables -A FORWARD -o %i -j ACCEPT
+# Client and Pi peers both live on wg0, so the hairpinned TCP SYN/SYN-ACK
+# egress %i in both directions — one clamp on the outbound side covers both.
+# Keeps the negotiated MSS matched to the 1380 tunnel MTU instead of letting a
+# 1460 advertisement black-hole large segments across the double hop.
+PostUp = iptables -t mangle -A FORWARD -o %i -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
 
+PostDown = iptables -t mangle -D FORWARD -o %i -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
 PostDown = iptables -D FORWARD -o %i -j ACCEPT
 PostDown = iptables -D FORWARD -i %i -j ACCEPT
 PostDown = ip rule del iif %i table 100

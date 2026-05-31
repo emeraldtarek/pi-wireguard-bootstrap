@@ -15,6 +15,11 @@ CONF=$WG_DIR/wg0.conf
 CLIENT_CONF=$WG_DIR/$NAME.conf
 [ -f "$CONF" ] || { echo "$CONF not found" >&2; exit 1; }
 
+# The Pi runs dnsmasq on its tunnel IP and forwards to the home router/ISP, so
+# clients resolve through the home network (no public-resolver fingerprint).
+# Requires the Pi set up by pi/03-pi-as-exit.sh; default matches its PI_VPN_IP.
+PI_VPN_IP="${PI_VPN_IP:-10.10.0.2}"
+
 # Refuse duplicate names
 if grep -q "^# name=$NAME$" "$CONF" 2>/dev/null; then
   echo "Client $NAME already exists." >&2
@@ -67,7 +72,9 @@ cat > "$CLIENT_CONF" <<EOF
 [Interface]
 PrivateKey = $PRIV
 Address = $IP/32
-DNS = 1.1.1.1, 8.8.8.8
+# Resolve via the Pi's dnsmasq so DNS egresses the home network like a local
+# device. (Falls back to nothing if the Pi resolver is down — see README.)
+DNS = $PI_VPN_IP
 MTU = 1380
 
 [Peer]
