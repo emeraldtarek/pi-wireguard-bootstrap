@@ -108,7 +108,12 @@ EOF
 if [ -n "$DNS_UPSTREAM" ]; then
   sudo tee -a /etc/dnsmasq.d/wg-clients.conf > /dev/null <<EOF
 no-resolv
+# Try the home upstream first (residential ISP resolver via the router); fall
+# back to a public resolver only if it fails. strict-order keeps the router
+# first so client DNS normally looks like a local device, not a public resolver.
+strict-order
 server=${DNS_UPSTREAM}
+server=1.1.1.1
 EOF
 else
   warn "No CLIENT_DNS_UPSTREAM or LAN_GATEWAY set — dnsmasq will use the Pi's /etc/resolv.conf upstream."

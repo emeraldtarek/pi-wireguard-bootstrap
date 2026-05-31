@@ -162,7 +162,10 @@ sudo wg-rm laptop        # revoke a device (immediate; removes peer from live WG
   with `ssh pi "sudo ss -lunp | grep ':53'"`. By default it forwards to `LAN_GATEWAY`; set
   `CLIENT_DNS_UPSTREAM` in the Pi's `.env` and re-run `pi/03-pi-as-exit.sh` to point it
   elsewhere. Clients created before this change still use public resolvers — re-run
-  `wg-add` (or `wg-show`) to regenerate them.
+  `wg-add` (or `wg-show`) to regenerate them, and update the `DNS` field on any
+  already-imported device to the Pi's tunnel IP.
+  **If your exit Pi runs Pi-hole**, don't let this install a second `dnsmasq` (they
+  clash on port 53) — point clients at the Pi and let Pi-hole answer instead.
 
 ## Looking less like a VPN
 
